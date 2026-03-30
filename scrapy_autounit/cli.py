@@ -16,6 +16,8 @@ from .cassette import Cassette
 from .player import Player
 from .recorder import Recorder, TEST_TEMPLATE
 from .utils import get_base_path, get_project_dir
+from .coverage import CoverageReporter
+from .sanitizers import SanitizerPipeline
 
 
 class CommandLine:
@@ -208,11 +210,60 @@ class CommandLine:
             print("Fixture '{}' successfully updated.".format(
                 os.path.relpath(path)))
 
+    def coverage(self):
+        """Generate coverage report"""
+        reporter = CoverageReporter(self.settings)
+        exit_code = reporter.generate_reports()
+        sys.exit(exit_code)
+
+    def sanitize(self):
+        """Sanitize existing fixtures"""
+        if self.callback and not self.spider:
+            print("Must specify a spider")
+            return
+
+        if self.fixture and (not self.spider or not self.callback):
+            print("Must specify a spider and a callback")
+            return
+
+        if not self.spider:
+            print("WARNING: this will sanitize all existing fixtures from the current project")
+            confirmation = input("Do you want to continue? (y/n) ")
+            if confirmation.lower() != 'y':
+                print("Sanitization cancelled")
+                return
+
+        sanitizer = SanitizerPipeline(self.settings)
+
+        to_sanitize = []
+        if self.fixture:
+            to_sanitize.append(self.fixture_path)
+        elif self.callback:
+            target = os.path.join(self.callback_dir, "*.bin")
+            to_sanitize = glob(target)
+        elif self.spider:
+            to_sanitize = self._get_spider_fixtures(self.callbacks_dir)
+        else:
+            for spider in self._walk(self.tests_dir):
+                callbacks_dir = self._get_callbacks_dir(spider)
+                to_sanitize.extend(self._get_spider_fixtures(callbacks_dir))
+
+        for path in to_sanitize:
+            cassette = Cassette.from_fixture(path)
+            sanitized_cassette = sanitizer.sanitize_cassette(cassette)
+            Recorder.update_fixture(sanitized_cassette, path)
+            print("Fixture '{}' successfully sanitized.".format(
+                os.path.relpath(path)))
+
     def parse_command(self):
         if self.command == "inspect":
             self.inspect()
         elif self.command == "update":
             self.update()
+        elif self.command == "coverage":
+            self.coverage()
+        elif self.command == "sanitize":
+            self.sanitize()
 
 
 def main():
@@ -245,6 +296,26 @@ def main():
         "The fixture to update.\n"
         "Can be the fixture number or the fixture name.\n"
         "If not specified, all the fixtures from the specified callback will be updated."))
+
+    coverage_cmd = subparsers.add_parser(
+        'coverage',
+        description="Generates test coverage reports for fixtures.",
+        formatter_class=argparse.RawTextHelpFormatter)
+
+    sanitize_cmd = subparsers.add_parser(
+        'sanitize',
+        description="Sanitizes sensitive data in fixtures.",
+        formatter_class=argparse.RawTextHelpFormatter)
+    sanitize_cmd.add_argument('-s', '--spider', help=(
+        "The spider to sanitize.\n"
+        "If not specified, all the spiders from the current project will be sanitized."))
+    sanitize_cmd.add_argument('-c', '--callback', help=(
+        "The callback to sanitize.\n"
+        "If not specified, all the callbacks from the specified spider will be sanitized."))
+    sanitize_cmd.add_argument('-f', '--fixture', help=(
+        "The fixture to sanitize.\n"
+        "Can be the fixture number or the fixture name.\n"
+        "If not specified, all the fixtures from the specified callback will be sanitized."))
 
     cli = CommandLine(parser)
     cli.parse_command()

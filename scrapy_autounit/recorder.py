@@ -8,6 +8,7 @@ from scrapy.commands.genspider import sanitize_module_name
 from .cassette import Cassette
 from .parser import Parser
 from .utils import get_base_path
+from .sanitizers import SanitizerPipeline
 
 
 TEST_TEMPLATE = """# THIS IS A GENERATED FILE
@@ -46,6 +47,9 @@ class Recorder(Parser):
         self.base_path = get_base_path(self.settings)
         self._create_dir(self.base_path, exist_ok=True)
         self._clear_fixtures()
+
+        # Initialize sanitizer pipeline
+        self.sanitizer = SanitizerPipeline(self.settings)
 
     @classmethod
     def update_fixture(cls, cassette, path):
@@ -121,19 +125,24 @@ class Recorder(Parser):
 
     def new_cassette(self, response_obj):
         request, response = self.parse_response(response_obj)
-        return Cassette(
+        cassette = Cassette(
             spider=self.spider,
             request=request,
             response=response,
             init_attrs=self.spider_init_attrs,
             input_attrs=self.spider_attrs(),
         )
+        # Apply sanitization to the new cassette (real-time processing)
+        return self.sanitizer.sanitize_cassette(cassette)
 
     def record(self, cassette, output):
         original, parsed = self.parse_callback_output(output)
 
         cassette.output_data = parsed
         cassette.output_attrs = self.spider_attrs()
+
+        # Apply sanitization to the output data before recording
+        cassette = self.sanitizer.sanitize_cassette(cassette)
 
         callback_name = cassette.request['callback']
         callback_counter = self.fixture_counters.setdefault(callback_name, 0)
