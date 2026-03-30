@@ -8,6 +8,7 @@ from scrapy.commands.genspider import sanitize_module_name
 from .cassette import Cassette
 from .parser import Parser
 from .utils import get_base_path
+from .sanitizers import SanitizerManager
 
 
 TEST_TEMPLATE = """# THIS IS A GENERATED FILE
@@ -46,6 +47,15 @@ class Recorder(Parser):
         self.base_path = get_base_path(self.settings)
         self._create_dir(self.base_path, exist_ok=True)
         self._clear_fixtures()
+
+        self._init_sanitizer()
+
+    def _init_sanitizer(self):
+        sanitize_rules = self.settings.getlist('AUTOUNIT_SANITIZE_RULES', default=[])
+        if sanitize_rules:
+            self.sanitizer = SanitizerManager(rules=sanitize_rules)
+        else:
+            self.sanitizer = None
 
     @classmethod
     def update_fixture(cls, cassette, path):
@@ -108,8 +118,25 @@ class Recorder(Parser):
         filename = self._get_fixture_name(index)
         path = os.path.join(test_dir, filename)
         cassette.filename = filename
+
+        if self.sanitizer:
+            cassette = self._sanitize_cassette(cassette)
+
         with open(path, 'wb') as outfile:
             outfile.write(cassette.pack())
+
+    def _sanitize_cassette(self, cassette):
+        cassette_dict = cassette.to_dict()
+        sanitized = self.sanitizer.sanitize(cassette_dict)
+
+        cassette.request = sanitized.get('request', cassette.request)
+        cassette.response = sanitized.get('response', cassette.response)
+        cassette.output_data = sanitized.get('output_data', cassette.output_data)
+        cassette.init_attrs = sanitized.get('init_attrs', cassette.init_attrs)
+        cassette.input_attrs = sanitized.get('input_attrs', cassette.input_attrs)
+        cassette.output_attrs = sanitized.get('output_attrs', cassette.output_attrs)
+
+        return cassette
 
     def _write_test(self, path, callback_name):
         command = 'scrapy {}'.format(' '.join(sys.argv))

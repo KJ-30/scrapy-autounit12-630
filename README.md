@@ -289,3 +289,34 @@ from scrapy_autounit.recorder import Recorder
 
 Recorder.update_fixture(cassette, path)
 ```
+&nbsp;
+
+## Roadmap / Long-term Tasks
+
+### Core Enhancement
+- **Python Modernization**: Drop Python 2.7 support, adopt Python 3.7+ features (dataclasses, type hints), and update dependencies to their latest versions
+- **Async Support**: Add support for Scrapy's async capabilities and asyncio-based spiders
+- **Performance Optimization**: Reduce recording/playback overhead, optimize fixture storage format, and support parallel test execution
+
+### Feature Expansion
+- **Smart Fixture Management**: Implement intelligent fixture pruning, duplicate detection, and selective re-recording based on code changes
+- **Advanced Comparison Engine**: Add configurable comparison strategies, fuzzy matching for dynamic content, and semantic diff reporting
+- **Multi-process Safety**: Support concurrent recording with proper isolation and data consistency guarantees
+- **Coverage Integration**: Integrate with coverage.py to measure test coverage of spider code
+- **CI/CD Integration**: Provide GitHub Actions/GitLab CI templates and automated test report generation
+
+### Developer Experience
+- **Interactive Debugger**: Add an `autounit debug` command for interactive fixture inspection and step-by-step playback
+- **VS Code Extension**: Develop a VS Code extension for fixture management, test navigation, and inline error highlighting
+- **Documentation Overhaul**: Create comprehensive API documentation, video tutorials, and best practices guide
+
+### Enterprise Features
+- **Distributed Storage**: Support for remote fixture storage (S3, GCS, etc.) and team collaboration
+- **Security Hardening**: Enhanced PII/sensitive data detection and automatic redaction patterns
+- **Performance Benchmarking**: Track callback execution time and performance regression detection
+- **Version Control Integration**: Fixture versioning, change tracking, and merge conflict resolution
+
+### Quality Assurance
+- **Test Suite Expansion**: Increase test coverage for edge cases, complex spider patterns, and various Scrapy versions
+- **Integration Testing**: Test against multiple Scrapy versions and popular middleware combinations
+- **Fuzz Testing**: Add fuzz testing for robustness against malformed fixtures and edge scenarios
