@@ -104,6 +104,88 @@ For example, this setting should be off when running your spiders in Scrapy Clou
 - Autounit uses an internal `_autounit_cassette` key in requests' meta dictionaries. Avoid using/overriding this key in your spiders when adding data to meta to prevent unexpected behaviours.  
 &nbsp;
 
+## 长程任务
+
+长程任务指运行时间较长、请求数量较多的爬虫任务。这类任务在使用 Scrapy Autounit 时需要特别注意内存消耗、性能优化和 fixture 管理等问题。
+
+### 内存消耗问题
+
+长程任务运行时可能会产生大量的 fixture 文件，同时 Recorder 在内存中维护 fixture 计数器和状态。默认情况下，每个回调最多存储 10 个 fixture（可通过 `AUTOUNIT_MAX_FIXTURES_PER_CALLBACK` 设置）。
+
+当爬虫运行时间过长时，可能出现以下问题：
+- 内存占用持续增加，最终导致内存不足
+- 生成的 fixture 文件数量过多，占用大量磁盘空间
+- 测试执行时间显著增加
+
+### 性能优化建议
+
+1. **合理设置 fixture 数量限制**：
+   ```python
+   AUTOUNIT_MAX_FIXTURES_PER_CALLBACK = 20  # 根据实际需求调整，最小值为 10
+   ```
+
+2. **启用请求并发但注意数据一致性**：
+   - 长程任务可以适当提高并发数以加快执行速度
+   - 但请注意当 `CONCURRENT_REQUESTS > 1` 时可能出现数据竞争问题
+   - 建议在生成测试 fixture 时使用 `CONCURRENT_REQUESTS = 1` 以保证数据一致性
+
+3. **定期清理旧的 fixture**：
+   - 每次重新运行爬虫时，Recorder 会自动清除该 spider 的旧 fixture
+   - 也可以手动删除 `autounit/tests/[spider_name]` 目录下的旧数据
+
+### 渐进式录制策略
+
+对于非常长的爬虫任务，建议采用渐进式录制策略：
+
+1. **分阶段运行**：将长程任务拆分为多个较短的子任务分别录制
+2. **按爬虫功能模块录制**：针对不同功能模块单独生成测试用例
+3. **使用 `AUTOUNIT_EXTRA_PATH` 区分不同配置**：
+   ```python
+   # 为不同运行配置设置不同的存储路径
+   AUTOUNIT_EXTRA_PATH = 'full_crawl'  # 或 'incremental_update', 'test_mode' 等
+   ```
+
+### 资源监控与管理
+
+1. **监控内存使用**：
+   - 长程任务运行时建议监控内存消耗
+   - 如发现内存增长过快，可以考虑减少 `AUTOUNIT_MAX_FIXTURES_PER_CALLBACK`
+
+2. **磁盘空间管理**：
+   - 定期检查 `autounit` 目录的磁盘占用
+   - 对于不再需要的旧 fixture 及时清理
+
+3. **选择性录制**：
+   - 利用 `custom_settings` 为特定爬虫启用或禁用 Autounit
+   - 示例：
+     ```python
+     class MyLongRunningSpider(scrapy.Spider):
+         name = 'long_running_spider'
+         custom_settings = {
+             'AUTOUNIT_ENABLED': False,  # 对长程任务临时禁用
+         }
+     ```
+
+### 相关设置参考
+
+| 设置项 | 用途 | 长程任务建议值 |
+|--------|------|----------------|
+| `AUTOUNIT_MAX_FIXTURES_PER_CALLBACK` | 每个回调的最大 fixture 数量 | 10-20 |
+| `AUTOUNIT_DONT_RECORD_HEADERS` | 不记录的请求头 | `['Cookie', 'Set-Cookie']` |
+| `AUTOUNIT_DONT_RECORD_META` | 不记录的 meta 键 | 根据实际需要添加 |
+| `CONCURRENT_REQUESTS` | Scrapy 请求并发数 | 1（录制时） |
+
+### 最佳实践总结
+
+1. 长程任务生成 fixture 时使用单线程模式保证数据一致性
+2. 合理控制 fixture 数量，避免过多占用存储资源
+3. 定期清理和更新 fixture，保持测试用例的有效性
+4. 考虑使用 `AUTOUNIT_EXTRA_PATH` 管理不同运行场景的测试数据
+5. 监控内存和磁盘使用情况，及时调整配置参数
+
+当完成测试用例生成后，请记得关闭 `AUTOUNIT_ENABLED` 或将其从生产环境配置中移除，以避免不必要的性能开销。
+&nbsp;
+
 ## Settings
 
 ###### General
