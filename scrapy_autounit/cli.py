@@ -16,6 +16,8 @@ from .cassette import Cassette
 from .player import Player
 from .recorder import Recorder, TEST_TEMPLATE
 from .utils import get_base_path, get_project_dir
+from .coverage import CoverageCollector, CoverageReport
+from .sanitizers import SanitizerManager
 
 
 class CommandLine:
@@ -208,11 +210,106 @@ class CommandLine:
             print("Fixture '{}' successfully updated.".format(
                 os.path.relpath(path)))
 
+    def _get_all_fixtures(self):
+        fixtures = []
+        if not os.path.isdir(self.tests_dir):
+            return fixtures
+
+        for spider in self._walk(self.tests_dir):
+            callbacks_dir = self._get_callbacks_dir(spider)
+            fixtures.extend(self._get_spider_fixtures(callbacks_dir))
+        return fixtures
+
+    def coverage(self):
+        collector = CoverageCollector()
+        fixtures = self._get_all_fixtures()
+
+        if not fixtures:
+            print("No fixtures found in the project")
+            return
+
+        for fixture_path in fixtures:
+            rel_path = os.path.relpath(fixture_path, self.tests_dir)
+            parts = rel_path.split(os.sep)
+
+            if len(parts) >= 2:
+                spider_name = parts[0]
+                callback_name = parts[1] if len(parts) > 1 else 'unknown'
+                fixture_name = os.path.basename(fixture_path)
+
+                try:
+                    Cassette.from_fixture(fixture_path)
+                    collector.add_fixture(spider_name, callback_name, fixture_name, is_tested=True)
+                except Exception as e:
+                    print("Warning: Could not load fixture '{}': {}".format(fixture_path, e))
+                    collector.add_fixture(spider_name, callback_name, fixture_name, is_tested=False)
+
+        threshold = self.settings.getint('AUTOUNIT_COVERAGE_THRESHOLD', default=80)
+        output_dir = self.args.output if hasattr(self.args, 'output') else self.project_dir
+
+        report = CoverageReport(collector, output_dir=output_dir, threshold=threshold)
+        json_path, html_path = report.generate()
+
+        print("\nCoverage Report Generated:")
+        print("  JSON: {}".format(json_path))
+        print("  HTML: {}".format(html_path))
+
+        passed, coverage_pct = report.check_threshold()
+        print("\nCoverage: {}%".format(coverage_pct))
+        print("Threshold: {}%".format(threshold))
+
+        if passed:
+            print("Status: PASSED")
+        else:
+            print("Status: FAILED (below threshold)")
+            if self.args.fail_under:
+                sys.exit(1)
+
+    def sanitize(self):
+        rules = self.settings.getlist('AUTOUNIT_SANITIZE_RULES', default=['api', 'cookie', 'pii'])
+        if hasattr(self.args, 'rules') and self.args.rules:
+            rules = [r.strip() for r in self.args.rules.split(',')]
+
+        sanitizer = SanitizerManager(rules=rules)
+        print("Active sanitization rules: {}".format(', '.join(sanitizer.get_active_rules())))
+
+        fixtures = self._get_all_fixtures()
+
+        if not fixtures:
+            print("No fixtures found in the project")
+            return
+
+        sanitized_count = 0
+        for fixture_path in fixtures:
+            try:
+                cassette = Cassette.from_fixture(fixture_path)
+                original_dict = cassette.to_dict()
+                sanitized_dict = sanitizer.sanitize(original_dict)
+
+                cassette.request = sanitized_dict.get('request', cassette.request)
+                cassette.response = sanitized_dict.get('response', cassette.response)
+                cassette.output_data = sanitized_dict.get('output_data', cassette.output_data)
+                cassette.init_attrs = sanitized_dict.get('init_attrs', cassette.init_attrs)
+                cassette.input_attrs = sanitized_dict.get('input_attrs', cassette.input_attrs)
+                cassette.output_attrs = sanitized_dict.get('output_attrs', cassette.output_attrs)
+
+                Recorder.update_fixture(cassette, fixture_path)
+                sanitized_count += 1
+                print("Sanitized: {}".format(os.path.relpath(fixture_path)))
+            except Exception as e:
+                print("Error sanitizing '{}': {}".format(fixture_path, e))
+
+        print("\nSanitization complete: {} fixtures processed".format(sanitized_count))
+
     def parse_command(self):
         if self.command == "inspect":
             self.inspect()
         elif self.command == "update":
             self.update()
+        elif self.command == "coverage":
+            self.coverage()
+        elif self.command == "sanitize":
+            self.sanitize()
 
 
 def main():
@@ -245,6 +342,26 @@ def main():
         "The fixture to update.\n"
         "Can be the fixture number or the fixture name.\n"
         "If not specified, all the fixtures from the specified callback will be updated."))
+
+    coverage_cmd = subparsers.add_parser(
+        'coverage',
+        description="Generate coverage report for autounit fixtures.",
+        formatter_class=argparse.RawTextHelpFormatter)
+    coverage_cmd.add_argument('-o', '--output', help=(
+        "Output directory for the coverage report.\n"
+        "Defaults to the project root directory."))
+    coverage_cmd.add_argument('--fail-under', action='store_true', help=(
+        "Exit with error code if coverage is below threshold.\n"
+        "Threshold is set via AUTOUNIT_COVERAGE_THRESHOLD setting."))
+
+    sanitize_cmd = subparsers.add_parser(
+        'sanitize',
+        description="Sanitize sensitive data in autounit fixtures.",
+        formatter_class=argparse.RawTextHelpFormatter)
+    sanitize_cmd.add_argument('-r', '--rules', help=(
+        "Comma-separated list of sanitization rules to apply.\n"
+        "Available rules: api, cookie, pii.\n"
+        "Defaults to AUTOUNIT_SANITIZE_RULES setting or all rules."))
 
     cli = CommandLine(parser)
     cli.parse_command()
