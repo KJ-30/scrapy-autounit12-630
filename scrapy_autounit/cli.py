@@ -16,6 +16,8 @@ from .cassette import Cassette
 from .player import Player
 from .recorder import Recorder, TEST_TEMPLATE
 from .utils import get_base_path, get_project_dir
+from .coverage import CoverageGenerator
+from .sanitizers import SanitizerManager, APISanitizer, CookieSanitizer, PIISanitizer
 
 
 class CommandLine:
@@ -208,11 +210,104 @@ class CommandLine:
             print("Fixture '{}' successfully updated.".format(
                 os.path.relpath(path)))
 
+    def coverage(self):
+        """Generate coverage report for autounit tests."""
+        generator = CoverageGenerator(settings=self.settings, project_dir=self.project_dir)
+
+        try:
+            json_path, html_path, summary = generator.generate(
+                spider=self.spider,
+                callback=self.callback,
+                output_dir=self.project_dir
+            )
+
+            print("\n" + "=" * 60)
+            print("Scrapy-AutoUnit Coverage Report")
+            print("=" * 60)
+            print(f"Total Fixtures: {summary['total_fixtures']}")
+            print(f"Passed: {summary['passed']}")
+            print(f"Failed: {summary['failed']}")
+            print(f"Errors: {summary['errors']}")
+            print(f"Coverage: {summary['coverage_percentage']:.2f}%")
+            print(f"Spiders: {summary['spiders']}")
+            print(f"Duration: {summary['duration']:.2f}s")
+            print("=" * 60)
+
+            # Check threshold
+            meets_threshold, coverage = generator.check_threshold()
+            if not meets_threshold:
+                print(f"WARNING: Coverage {coverage:.2f}% is below threshold {generator.threshold:.2f}%")
+
+            print(f"\nReports saved:")
+            print(f"  JSON: {json_path}")
+            print(f"  HTML: {html_path}")
+
+        except ValueError as e:
+            self._error(str(e))
+        except Exception as e:
+            self._error(f"Error generating coverage report: {str(e)}")
+
+    def sanitize(self):
+        """Sanitize existing fixtures by applying sanitization rules."""
+        if not self.spider:
+            print("WARNING: This will sanitize all fixtures in the project.")
+            confirmation = input("Do you want to continue? (y/n) ")
+            if confirmation.lower() != 'y':
+                print("Sanitization cancelled")
+                return
+
+        # Initialize sanitizer manager
+        sanitizer_manager = SanitizerManager.from_settings(self.settings)
+
+        # Get fixtures to sanitize
+        to_sanitize = []
+        if self.fixture:
+            to_sanitize.append(self.fixture_path)
+        elif self.callback:
+            target = os.path.join(self.callback_dir, "*.bin")
+            to_sanitize = glob(target)
+        elif self.spider:
+            to_sanitize = self._get_spider_fixtures(self.callbacks_dir)
+        else:
+            for spider in self._walk(self.tests_dir):
+                callbacks_dir = self._get_callbacks_dir(spider)
+                to_sanitize.extend(self._get_spider_fixtures(callbacks_dir))
+
+        if not to_sanitize:
+            print("No fixtures found to sanitize.")
+            return
+
+        print(f"Sanitizing {len(to_sanitize)} fixture(s)...")
+
+        sanitized_count = 0
+        for path in to_sanitize:
+            try:
+                # Load cassette
+                cassette = Cassette.from_fixture(path)
+
+                # Apply sanitization
+                sanitized_cassette = sanitizer_manager.sanitize_cassette(cassette)
+
+                # Save sanitized cassette
+                Recorder.update_fixture(sanitized_cassette, path)
+
+                sanitized_count += 1
+                print(f"  Sanitized: {os.path.relpath(path)}")
+
+            except Exception as e:
+                print(f"  Error sanitizing {os.path.relpath(path)}: {str(e)}")
+
+        print(f"\nSanitization complete. {sanitized_count} fixture(s) sanitized.")
+
     def parse_command(self):
         if self.command == "inspect":
             self.inspect()
         elif self.command == "update":
             self.update()
+        elif self.command == "coverage":
+            self.coverage()
+        elif self.command == "sanitize":
+            self.sanitize()
 
 
 def main():
@@ -245,6 +340,36 @@ def main():
         "The fixture to update.\n"
         "Can be the fixture number or the fixture name.\n"
         "If not specified, all the fixtures from the specified callback will be updated."))
+
+    # Coverage command
+    coverage_cmd = subparsers.add_parser(
+        'coverage',
+        description="Generate coverage report for autounit tests.",
+        formatter_class=argparse.RawTextHelpFormatter)
+    coverage_cmd.add_argument('-s', '--spider', help=(
+        "The spider to generate coverage for.\n"
+        "If not specified, coverage for all spiders will be generated."))
+    coverage_cmd.add_argument('-c', '--callback', help=(
+        "The callback to generate coverage for.\n"
+        "If not specified, coverage for all callbacks will be generated."))
+    coverage_cmd.add_argument('-o', '--output', help=(
+        "Output directory for coverage reports.\n"
+        "Defaults to the project directory."))
+
+    # Sanitize command
+    sanitize_cmd = subparsers.add_parser(
+        'sanitize',
+        description="Sanitize existing fixtures by applying sanitization rules.",
+        formatter_class=argparse.RawTextHelpFormatter)
+    sanitize_cmd.add_argument('-s', '--spider', help=(
+        "The spider to sanitize fixtures for.\n"
+        "If not specified, all fixtures will be sanitized."))
+    sanitize_cmd.add_argument('-c', '--callback', help=(
+        "The callback to sanitize fixtures for.\n"
+        "If not specified, all callbacks will be sanitized."))
+    sanitize_cmd.add_argument('-f', '--fixture', help=(
+        "The fixture to sanitize.\n"
+        "Can be the fixture number or the fixture name."))
 
     cli = CommandLine(parser)
     cli.parse_command()
